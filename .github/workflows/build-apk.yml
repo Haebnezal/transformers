@@ -9,41 +9,47 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android 17 (API 37) SDK
         run: |
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          PLAT=$(sdkmanager --list 2>/dev/null | grep -oE 'platforms;android-37(\.0)?' | head -n 1 || true)
-          if [ -z "$PLAT" ]; then
-            PLAT=$(sdkmanager --channel=3 --list 2>/dev/null | grep -oE 'platforms;android-37(\.0)?' | head -n 1 || echo "platforms;android-37")
-            sdkmanager --channel=3 "$PLAT" "build-tools;36.0.0" "platform-tools"
-          else
-            sdkmanager "$PLAT" "build-tools;36.0.0" "platform-tools"
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMGR="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMGR" ]; then
+            SDKMGR=$(command -v sdkmanager || find "$SDK_ROOT" -name sdkmanager 2>/dev/null | head -n 1)
           fi
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          echo "SDK_ROOT=$SDK_ROOT | SDKMGR=$SDKMGR"
+          yes | "$SDKMGR" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          PLAT=$("$SDKMGR" --sdk_root="$SDK_ROOT" --list 2>/dev/null | grep -oE 'platforms;android-37(\.0)?' | head -n 1 || true)
+          if [ -z "$PLAT" ]; then
+            PLAT=$("$SDKMGR" --sdk_root="$SDK_ROOT" --channel=3 --list 2>/dev/null | grep -oE 'platforms;android-37(\.0)?' | head -n 1 || echo "platforms;android-37")
+            "$SDKMGR" --sdk_root="$SDK_ROOT" --channel=3 "$PLAT" "build-tools;37.0.0" "platform-tools" || \
+            "$SDKMGR" --sdk_root="$SDK_ROOT" --channel=3 "$PLAT" "build-tools;36.0.0" "platform-tools"
+          else
+            "$SDKMGR" --sdk_root="$SDK_ROOT" "$PLAT" "build-tools;37.0.0" "platform-tools" || \
+            "$SDKMGR" --sdk_root="$SDK_ROOT" "$PLAT" "build-tools;36.0.0" "platform-tools"
+          fi
+          yes | "$SDKMGR" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
 
       - name: Set up Gradle 9.3.1
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: 9.3.1
+          cache-provider: basic
 
       - name: Build Both APKs
         run: |
           if [ -d "DotmAndroid17/app" ]; then cd DotmAndroid17; fi
           mkdir -p "$GITHUB_WORKSPACE/dist-apks"
-          gradle assembleDebug -PappMinSdk=26 --no-daemon
+          gradle assembleDebug -PappMinSdk=26 -Pandroid.suppressUnsupportedCompileSdk=37 --no-daemon --stacktrace
           cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/dist-apks/Transformers-DOTM-HD-Universal-A8-to-A17.apk"
-          gradle assembleDebug -PappMinSdk=37 --no-daemon
+          gradle assembleDebug -PappMinSdk=37 -Pandroid.suppressUnsupportedCompileSdk=37 --no-daemon --stacktrace
           cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/dist-apks/Transformers-DOTM-HD-Android17-Only.apk"
 
       - name: Upload Built APKs
